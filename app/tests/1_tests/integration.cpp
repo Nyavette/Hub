@@ -122,7 +122,7 @@ int main(int argc,char** argv){
  };
  CASE(update_stop) checkUpdate(true);
  CASE(update_cancel) checkUpdate(false);
- if(name=="settings" || name=="buttons" || name=="idle" || name=="check_updates" || name=="launch_responsive"){
+ if(name=="settings" || name=="buttons" || name=="idle" || name=="check_updates" || name=="launch_responsive" || name=="install_responsive"){
  wnd=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,1000,700,nullptr,nullptr,nullptr,nullptr);
  D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf());
  DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),(IUnknown**)dw.GetAddressOf());
@@ -138,6 +138,36 @@ int main(int argc,char** argv){
  RegDeleteKeyValueW(HKEY_CURRENT_USER,settingsKey,id.c_str());
  }
  tool->check=false;
+ CASE(install_responsive){
+  apps={tool};
+  tool->version=L"1";
+  tool->info.release.version=L"2";
+  tool->info.release.size=1;
+  updateState(*tool);
+  static promise<DWORD> scanStarted,installStarted;
+  static promise<void> resumeScan,resumeInstall;
+  rescan([](github::Running&){
+   scanStarted.set_value(GetCurrentThreadId());
+   assert(resumeScan.get_future().wait_for(chrono::seconds(5))==future_status::ready);
+  });
+  assert(scanStarted.get_future().get()!=GetCurrentThreadId());
+  startDownload(*tool,true,[](const filesystem::path&,const Release&,Control&,bool){
+   installStarted.set_value(GetCurrentThreadId());
+   assert(resumeInstall.get_future().wait_for(chrono::seconds(5))==future_status::ready);
+   return false;
+  });
+  assert(installStarted.get_future().get()!=GetCurrentThreadId());
+  for(int i=0;i<5;++i)proc(wnd,WM_TIMER,1,0);
+  assert(tool->state==Transfer && scanning.valid());
+  resumeInstall.set_value();
+  tool->download.wait();
+  pollLibrary();
+  assert(tool->state==Ready && tool->version==L"2");
+  resumeScan.set_value();
+  scanning.wait();
+  pollScan();
+  assert(tool->state==Ready && tool->version==L"2");
+ }
  CASE(launch_responsive){
   apps={tool};
   assert(filesystem::create_directories(tool->exe.parent_path()));
@@ -206,7 +236,11 @@ int main(int argc,char** argv){
   tool->running=true;
   withRunningTool(tool->exe,[&]{
    click(800,294);
-   assert(tool->stopping.valid() && tool->stopping.get());
+   assert(tool->stopping.valid());
+   tool->stopping.wait();
+   apps={tool};
+   pollLibrary();
+   assert(!tool->stopping.valid() && !tool->running && note.empty());
    assert(!github::running(tool->exe));
   });
   tool->state=Transfer;

@@ -420,6 +420,10 @@ void launch(HWND owner,const path& exe){
  info.lpDirectory=dir.c_str();
  info.nShow=SW_SHOWNORMAL;
  info.fMask=SEE_MASK_FLAG_NO_UI|SEE_MASK_NOASYNC;
- if(!ShellExecuteExW(&info))throw GetLastError()==ERROR_CANCELLED?tr(L"已取消啟動",L"Launch canceled"):tr(L"啟動失敗",L"Launch failed");
+ HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+ BOOL launched=ShellExecuteExW(&info);
+ DWORD error=GetLastError();
+ if(SUCCEEDED(com))CoUninitialize();
+ if(!launched)throw error==ERROR_CANCELLED?tr(L"已取消啟動",L"Launch canceled"):tr(L"啟動失敗",L"Launch failed");
 }
 }

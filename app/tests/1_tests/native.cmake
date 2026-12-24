@@ -7,6 +7,7 @@ hub_suite(HubIntegration integration 1
   settings
   buttons
   launch_responsive
+  install_responsive
   check_updates
   idle)
 hub_suite(DirectTests direct 1 launch_tool)

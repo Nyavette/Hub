@@ -3,13 +3,19 @@ struct App {
  const filesystem::path exe;
  github::RepositoryInfo info;
  github::Control transfer;
- future<bool> download,stopping;
+ struct Installed {wstring version; bool reopen;};
+ future<Installed> download;
+ future<bool> stopping;
+ unsigned revision=0;
  future<wstring> launching;
  ScaledImage icon,hero;
  wstring version;
  Status state=Absent;
  int progress=-1;
  bool automatic=false,running=false,check=true;
+ bool operationPending()const{
+  return download.valid() || stopping.valid() || launching.valid();
+ }
  explicit App(const wstring& repo):id(repo),exe(github::location(repo)){
   DWORD value=0,bytes=sizeof(value);
   automatic=RegGetValueW(HKEY_CURRENT_USER,settingsKey,id.c_str(),RRF_RT_REG_DWORD,nullptr,&value,&bytes)==ERROR_SUCCESS && value;
@@ -55,20 +61,50 @@ void pollUpdates(){
 void updateState(App& a){
  a.state=a.version.empty()?Absent:github::newer(a.info.release.version,a.version)?Update:a.running?Running:Ready;
 }
-void refresh(App& a,const github::Running* active=nullptr){
- if(a.download.valid() || a.launching.valid())return;
- auto version=github::installed(a.exe);
- bool running=!version.empty() && (active?active->at(a.exe):github::running(a.exe));
- if(a.version!=version || a.running!=running)InvalidateRect(wnd,nullptr,FALSE);
- a.version=move(version);
- a.running=running;
- updateState(a);
+struct ToolStatus {
+ size_t index;
+ unsigned revision;
+ filesystem::path exe;
+ wstring version;
+ bool running=false;
+};
+future<vector<ToolStatus>> scanning;
+void rescan(decltype(&github::scan) scan=github::scan){
+ if(scanning.valid())return;
+ vector<ToolStatus> batch;
+ for(size_t i=0;i<apps.size();++i){
+  auto& a=*apps[i];
+  if(!a.operationPending() && !a.version.empty())
+   batch.push_back({i,a.revision,a.exe});
+ }
+ if(batch.empty())return;
+ try{
+  scanning=async(launch::async,[batch=move(batch),scan]()mutable{
+   github::Running active;
+   for(auto& item:batch)active.emplace(item.exe,false);
+   scan(active);
+   for(auto& item:batch){
+    item.version=github::installed(item.exe);
+    item.running=!item.version.empty() && active.at(item.exe);
+   }
+   return move(batch);
+  });
+ }catch(...){ /* Retry on the next tick. */ }
 }
-void rescan(){
- github::Running active;
- for(auto& a:apps)if(!a->download.valid() && !a->launching.valid() && !a->version.empty())active.emplace(a->exe,false);
- github::scan(active);
- for(auto& a:apps)if(!a->version.empty())refresh(*a,&active);
+void pollScan(){
+ if(!scanning.valid() || scanning.wait_for(chrono::seconds(0))!=future_status::ready)return;
+ try{
+  for(auto& item:scanning.get()){
+   auto& a=*apps[item.index];
+   // A newer launch, stop or install supersedes this snapshot.
+   if(a.revision!=item.revision || (a.version==item.version && a.running==item.running))continue;
+   a.version=move(item.version);
+   a.running=item.running;
+   updateState(a);
+   hits.clear();
+   InvalidateRect(wnd,nullptr,FALSE);
+  }
+ }catch(...){ /* Keep the last known status until the next scan. */ }
 }
 void loadLibrary(){
  auto add=[](const wstring& id){
@@ -83,43 +119,52 @@ void loadLibrary(){
  rescan();
  if(!apps.empty())selected=apps.front();
 }
-void startDownload(App& a,bool manual){
- if(a.download.valid() || a.stopping.valid() || a.launching.valid() || !a.info.release.size)return;
- refresh(a);
+void startDownload(App& a,bool manual,decltype(&github::install) install=github::install){
+ if(a.operationPending() || !a.info.release.size)return;
  if(a.state!=Absent && a.state!=Update)return;
  a.transfer.waiting=false;
  a.transfer.stopRequested=false;
  a.transfer.progress=0;
  a.transfer.paused=false;
  a.transfer.cancel=false;
- a.download=async(launch::async,[path=a.exe,release=a.info.release,&control=a.transfer,closeRunning=manual && a.running]{
-  return github::install(path,release,control,closeRunning);
- });
+ try{
+  a.download=async(launch::async,[path=a.exe,release=a.info.release,&control=a.transfer,manual,install]{
+   auto local=github::installed(path);
+   if(!github::newer(release.version,local))throw tr(L"已是最新版本",L"Up to date");
+   bool closeRunning=manual && !local.empty() && github::running(path);
+   bool reopen=install(path,release,control,closeRunning);
+   return App::Installed{release.version,reopen};
+  });
+ }catch(...){notify(tr(L"安裝失敗",L"Installation failed"));return;}
+ ++a.revision;
  a.state=Transfer;
  hits.clear();
 }
 void launchApp(App& a,decltype(&github::launch) start=github::launch){
- if(a.download.valid() || a.stopping.valid() || a.launching.valid())return;
+ if(a.operationPending())return;
  try{
   a.launching=async(launch::async,[exe=a.exe,owner=wnd,start]{
    auto version=github::installed(exe);
    if(!version.empty() && !github::running(exe))start(owner,exe);
    return version;
   });
+  ++a.revision;
   hits.clear();
   InvalidateRect(wnd,nullptr,FALSE);
  }catch(...){notify(tr(L"啟動失敗",L"Launch failed"));}
 }
 constexpr UINT stopCompleted=WM_APP+1;
 void finishStop(App& a){
- if(!a.stopping.valid())return;
- bool closed=a.stopping.get();
- refresh(a);
- if(!closed && a.running)notify(tr(L"無法結束，請從工具內退出",L"Please exit from the app"));
+ if(!a.stopping.valid() || a.stopping.wait_for(chrono::seconds(0))!=future_status::ready)return;
+ a.running=!a.stopping.get();
+ updateState(a);
+ hits.clear();
+ if(a.running)notify(tr(L"無法結束，請從工具內退出",L"Please exit from the app"));
  InvalidateRect(wnd,nullptr,FALSE);
 }
 void pollLibrary(){
  static int tick=0;
+ pollScan();
  if(++tick%4==0)rescan();
  for(auto& tool:apps){
   auto& a=*tool;
@@ -134,25 +179,23 @@ void pollLibrary(){
    InvalidateRect(wnd,nullptr,FALSE);
    if(a.automatic && a.state==Update)startDownload(a,false);
   }
-  if(a.stopping.valid() && a.stopping.wait_for(chrono::seconds(0))==future_status::ready){
-   finishStop(a);
-  }
+  finishStop(a);
   if(!a.download.valid())continue;
   int progress=a.transfer.waiting?100:a.transfer.progress.load();
   if(exchange(a.progress,progress)!=progress)InvalidateRect(wnd,nullptr,FALSE);
   if(a.download.wait_for(chrono::seconds(0))!=future_status::ready)continue;
   wstring message;
   bool reopen=false;
-  try{reopen=a.download.get();}
+  try{
+   auto result=a.download.get();
+   a.version=move(result.version);
+   a.running=false;
+   reopen=result.reopen;
+  }
   catch(const wchar_t* e){message=e;}
   catch(const wstring& e){message=e;}
   catch(...){message=tr(L"安裝失敗",L"Installation failed");}
-  if(reopen){
-   a.version=a.info.release.version;
-   a.running=false;
-   updateState(a);
-  }
-  else refresh(a);
+  updateState(a);
   if(message.empty())message=tr(L"已安裝 v",L"Installed v")+a.version;
   notify(a.info.name.current()+L" · "+message);
   if(reopen)launchApp(a);
@@ -261,6 +304,7 @@ void drawDetails(Tool tool,float x,float y,float u,float height){
      PostMessageW(owner,stopCompleted,0,reinterpret_cast<LPARAM>(app));
      return closed;
     });
+    ++tool->revision;
     hits.clear();
    },false,rose);
    else button(right,tr(L"啟動",L"Launch"),[tool]{launchApp(*tool);});
