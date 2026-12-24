@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(NyavetteHub VERSION 0.1.2 LANGUAGES CXX RC)
+set(HUB_VERSION "0.1.2" CACHE STRING "Hub release version")
+project(NyavetteHub VERSION ${HUB_VERSION} LANGUAGES CXX RC)
 add_compile_definitions(HUB_VERSION=L"${PROJECT_VERSION}")
 add_executable(Hub WIN32 src/main.cpp src/repository.cpp assets/hub.rc)
 target_include_directories(Hub PRIVATE assets)

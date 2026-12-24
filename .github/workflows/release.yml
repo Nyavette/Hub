@@ -1,0 +1,68 @@
+name: Release Hub
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hub-release
+  queue: max
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tags = @(git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+          $tag = git tag --points-at HEAD | Where-Object { $_ -in $tags } | Select-Object -First 1
+          if ($tag) {
+            $published = gh release list --exclude-drafts --limit 100 --json tagName | ConvertFrom-Json
+            if ($tag -in $published.tagName) {
+              "ALREADY_PUBLISHED=true" >> $env:GITHUB_ENV
+              return
+            }
+          } else {
+            $last = $tags | ForEach-Object { [version]$_.Substring(1) } | Sort-Object -Descending | Select-Object -First 1
+            $tag = if ($last) { "v$($last.Major).$($last.Minor).$($last.Build + 1)" } else { 'v0.1.0' }
+          }
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Build Hub and tests for Windows x64
+        if: env.ALREADY_PUBLISHED != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S app -B build -A x64 -DBUILD_TESTING=ON "-DHUB_VERSION=$($env:RELEASE_TAG.Substring(1))"
+          cmake --build build --config Release --parallel 4
+
+      - name: Test Hub
+        if: env.ALREADY_PUBLISHED != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B -X utf8 app/tests/main.py check
+          python -B -X utf8 -m unittest discover -s app/tests/0_tests
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Publish Hub.exe
+        if: env.ALREADY_PUBLISHED != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item 'build/Release/Nyavette Hub.exe' Hub.exe
+          $hash = (Get-FileHash Hub.exe -Algorithm SHA256).Hash
+          $notes = "Download **Hub.exe** for Windows x64.`n`nSHA-256: $hash"
+          gh release create $env:RELEASE_TAG Hub.exe --target $env:GITHUB_SHA --title "Nyavette Hub $env:RELEASE_TAG" --notes $notes --latest
