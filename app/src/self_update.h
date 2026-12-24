@@ -4,6 +4,7 @@
 #include <future>
 #include <tlhelp32.h>
 #include "repository.h"
+#include "language.h"
 
 namespace self_update {
 using namespace std;
@@ -98,21 +99,39 @@ inline bool start(const path& source,const github::Release& r){
 }
 struct Update {
  github::Control control;
- future<github::Release> pending;
- Update(){
+ future<github::RepositoryInfo> pending;
+ github::Release ready;
+ wstring problem;
+ void check(){
+  if(pending.valid())return;
+  problem.clear();
   try{
    pending=async(launch::async,[this]{
-    auto r=github::repositoryInfo(L"Nyavette/Hub",false).release;
-    if(control.cancel || !github::newer(r.version,HUB_VERSION) || r.size>128ull*1024*1024)return github::Release{};
+    auto info=github::repositoryInfo(L"Nyavette/Hub",false);
+    auto& r=info.release;
+    if(!info.problem.empty() || control.cancel || !github::newer(r.version,HUB_VERSION)){
+     info.release={};
+     return info;
+    }
+    if(r.size>128ull*1024*1024)throw tr(L"更新檔過大",L"Update too large");
     auto source=staged(image(GetCurrentProcess()));
     if(github::installed(source)!=r.version)github::install(source,r,control,false);
-    return r;
+    return info;
    });
-  }catch(...){ /* A failed thread allocation must not prevent startup. */ }
+  }catch(...){problem=tr(L"無法檢查更新",L"Check failed");}
+ }
+ void collect(){
+  if(!pending.valid())return;
+  try{
+   auto info=pending.get();
+   problem=move(info.problem);
+   if(!info.release.version.empty())ready=move(info.release);
+  }catch(...){problem=tr(L"更新失敗",L"Update failed");}
  }
  void finish()noexcept{
   try{
-   auto r=pending.get();
+   collect();
+   auto& r=ready;
    if(r.version.empty())return;
    auto source=staged(image(GetCurrentProcess()));
    if(!start(source,r) && github::installed(source)==r.version)DeleteFileW(source.c_str());

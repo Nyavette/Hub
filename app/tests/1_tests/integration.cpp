@@ -122,7 +122,7 @@ int main(int argc,char** argv){
  };
  CASE(update_stop) checkUpdate(true);
  CASE(update_cancel) checkUpdate(false);
- if(name=="settings" || name=="buttons" || name=="idle"){
+ if(name=="settings" || name=="buttons" || name=="idle" || name=="check_updates" || name=="launch_responsive"){
  wnd=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,1000,700,nullptr,nullptr,nullptr,nullptr);
  D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf());
  DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),(IUnknown**)dw.GetAddressOf());
@@ -138,6 +138,60 @@ int main(int argc,char** argv){
  RegDeleteKeyValueW(HKEY_CURRENT_USER,settingsKey,id.c_str());
  }
  tool->check=false;
+ CASE(launch_responsive){
+  apps={tool};
+  assert(filesystem::create_directories(tool->exe.parent_path()));
+  ofstream(tool->exe)<<"test";
+  wofstream(tool->exe.wstring()+L":HubVersion")<<L"1";
+  tool->version=L"1";
+  tool->info.release.version=L"2";
+  tool->info.release.size=1;
+  updateState(*tool);
+  static promise<DWORD> started;
+  static promise<void> resume;
+  launchApp(*tool,[](HWND,const filesystem::path&){
+   started.set_value(GetCurrentThreadId());
+   assert(resume.get_future().wait_for(chrono::seconds(5))==future_status::ready);
+   throw L"Launch canceled";
+  });
+  assert(started.get_future().get()!=GetCurrentThreadId());
+  launchApp(*tool);
+  startDownload(*tool,true);
+  for(int i=0;i<5;++i)proc(wnd,WM_TIMER,1,0);
+  assert(tool->launching.valid() && !tool->download.valid());
+  resume.set_value();
+  tool->launching.wait();
+  pollLibrary();
+  assert(!tool->launching.valid() && note==L"Launch canceled" && tool->state==Update);
+  filesystem::remove(tool->exe);
+  filesystem::remove(tool->exe.parent_path());
+ }
+ CASE(check_updates){
+  edit=CreateWindowW(L"EDIT",L"no match",WS_CHILD,0,0,100,24,wnd,nullptr,nullptr,nullptr);
+  auto absent=make_shared<App>(id+L"Other");
+  absent->check=false;
+  tool->version=L"1";
+  apps={tool,absent};
+  promise<RepositoryInfo> result;
+  hubUpdate.pending=result.get_future();
+  proc(wnd,WM_TIMER,3,0);
+  assert(tool->check && !absent->check && !manualCheck);
+  tool->check=false;
+  draw();
+  proc(wnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(370,42));
+  assert(manualCheck && tool->check && absent->check);
+  tool->check=false;
+  draw();
+  proc(wnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(370,42));
+  assert(!tool->check);
+  result.set_value({});
+  pollUpdates();
+  assert(manualCheck);
+  absent->check=false;
+  tool->info.release.version=L"2";
+  pollUpdates();
+  assert(!manualCheck && note.find(L"Tool updates 1")!=wstring::npos);
+ }
  CASE(buttons){
   auto click=[&](int x,int y){
    hits.clear();

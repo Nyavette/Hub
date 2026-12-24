@@ -196,7 +196,7 @@ void draw(){
  }
  rt->BeginDraw();rt->Clear(ColorF(0x17171c));hits.clear();
  float w=rc.right/scale,h=rc.bottom/scale,left=listWidth(w);
- float sx=20,sw=left-196;
+ float sx=20,sw=left-356;
  fill(box(sx,22,sw,40),GetFocus()==edit?pink:line,9);
  fill(box(sx+1,23,sw-2,38),0x101014,8);
  color(muted);rt->DrawEllipse(Ellipse(Point2F(sx+19,40),6,6),brush.Get(),1.6f);
@@ -237,6 +237,11 @@ void draw(){
   drawDetails(selected,x,504*unit+40,u,h);
  }
  if(!note.empty())label(note,box(28,h-52,left-56,40),14,rose);
+ auto checkBox=box(left-324,22,148,40);
+ if(manualCheck){
+  fill(checkBox,0x303037,8);
+  label(tr(L"檢查中…",L"Checking…"),checkBox,14,muted,true,1);
+ }else button(checkBox,tr(L"檢查更新",L"Check for updates"),[]{checkUpdates(true);});
  languagePicker(left-164,w,h);
  if(rt->EndDraw()==D2DERR_RECREATE_TARGET){rt.Reset();brush.Reset();for(auto& a:apps){a->icon.bitmap.Reset();a->hero.bitmap.Reset();}cover.bitmap.Reset();InvalidateRect(wnd,nullptr,FALSE);}
 }
@@ -250,7 +255,7 @@ void layout(){
  RECT r;GetClientRect(wnd,&r);
  float w=r.right/scale;
  if(rt)rt->Resize(SizeU(r.right,r.bottom));
- MoveWindow(edit,int(56*scale),int(31*scale),int((listWidth(w)-244)*scale),int(23*scale),TRUE);
+ MoveWindow(edit,int(56*scale),int(31*scale),int((listWidth(w)-404)*scale),int(23*scale),TRUE);
 }
 LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  switch(m){
@@ -293,8 +298,8 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
   InvalidateRect(h,nullptr,FALSE);return 0;
  case WM_TIMER:
   if(wp==2){note.clear();KillTimer(h,2);}
-  if(wp==1){pollLibrary();return 0;}
-  if(wp==3)for(auto& a:apps)if(!a->version.empty())a->check=true;
+  if(wp==1){pollLibrary();pollUpdates();return 0;}
+  if(wp==3)checkUpdates(false);
   InvalidateRect(h,nullptr,FALSE);return 0;
  case WM_DESTROY:for(auto& a:apps)a->transfer.cancel=true;PostQuitMessage(0);return 0;
  }
@@ -345,7 +350,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show){
  ShowWindow(wnd,show);UpdateWindow(wnd);SetForegroundWindow(wnd);
  ReleaseMutex(startup);
  CloseHandle(startup);
- self_update::Update update;
+ hubUpdate.check();
  MSG msg;
  while(GetMessage(&msg,nullptr,0,0)>0){
   if(msg.message==WM_KEYDOWN && menuOpen){
@@ -361,10 +366,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show){
   }
   TranslateMessage(&msg);DispatchMessage(&msg);
  }
- update.control.cancel=true;
+ hubUpdate.control.cancel=true;
  for(auto& a:apps)if(a->download.valid())a->download.wait();
  if(metadata.valid())metadata.wait();
- update.finish();
+ hubUpdate.finish();
  hits.clear();selected.reset();checking.reset();apps.clear();
  DeleteObject(font);DeleteObject(bg);wic.Reset();CoUninitialize();return 0;
 }

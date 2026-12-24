@@ -6,6 +6,8 @@ hub_suite(HubIntegration integration 1
   update_cancel
   settings
   buttons
+  launch_responsive
+  check_updates
   idle)
 hub_suite(DirectTests direct 1 launch_tool)
 hub_suite(StopTests stop 1 stop_normal stop_veto stop_unresponsive)

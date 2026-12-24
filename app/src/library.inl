@@ -4,6 +4,7 @@ struct App {
  github::RepositoryInfo info;
  github::Control transfer;
  future<bool> download,stopping;
+ future<wstring> launching;
  ScaledImage icon,hero;
  wstring version;
  Status state=Absent;
@@ -20,12 +21,42 @@ vector<Tool> apps;
 Tool selected,checking;
 future<github::RepositoryInfo> metadata;
 int scrollRow=0;
+self_update::Update hubUpdate;
+bool manualCheck=false;
+
+void checkUpdates(bool manual){
+ if(manualCheck)return;
+ manualCheck=manual;
+ hubUpdate.check();
+ for(auto& a:apps)if(a!=checking && (manual || !a->version.empty()))a->check=true;
+}
+void pollUpdates(){
+ if(hubUpdate.pending.valid()){
+  if(hubUpdate.pending.wait_for(chrono::seconds(0))!=future_status::ready)return;
+  hubUpdate.collect();
+ }
+ if(!manualCheck || checking)return;
+ int updates=0,failed=0;
+ for(auto& a:apps){
+  if(a->check)return;
+  if(!a->info.problem.empty())++failed;
+  else if(!a->version.empty() && github::newer(a->info.release.version,a->version))++updates;
+ }
+ manualCheck=false;
+ wstring message=L"Hub · ";
+ if(!hubUpdate.ready.version.empty())message+=tr(L"關閉後更新",L"Updates on exit");
+ else if(!hubUpdate.problem.empty())message+=hubUpdate.problem;
+ else message+=tr(L"已是最新版",L"Up to date");
+ message+=tr(L"　工具可更新 ",L"  Tool updates ")+to_wstring(updates);
+ if(failed)message+=tr(L"　無法檢查 ",L"  Unavailable ")+to_wstring(failed);
+ notify(message);
+}
 
 void updateState(App& a){
  a.state=a.version.empty()?Absent:github::newer(a.info.release.version,a.version)?Update:a.running?Running:Ready;
 }
 void refresh(App& a,const github::Running* active=nullptr){
- if(a.download.valid())return;
+ if(a.download.valid() || a.launching.valid())return;
  auto version=github::installed(a.exe);
  bool running=!version.empty() && (active?active->at(a.exe):github::running(a.exe));
  if(a.version!=version || a.running!=running)InvalidateRect(wnd,nullptr,FALSE);
@@ -35,7 +66,7 @@ void refresh(App& a,const github::Running* active=nullptr){
 }
 void rescan(){
  github::Running active;
- for(auto& a:apps)if(!a->download.valid() && !a->version.empty())active.emplace(a->exe,false);
+ for(auto& a:apps)if(!a->download.valid() && !a->launching.valid() && !a->version.empty())active.emplace(a->exe,false);
  github::scan(active);
  for(auto& a:apps)if(!a->version.empty())refresh(*a,&active);
 }
@@ -53,7 +84,7 @@ void loadLibrary(){
  if(!apps.empty())selected=apps.front();
 }
 void startDownload(App& a,bool manual){
- if(a.download.valid() || a.stopping.valid() || !a.info.release.size)return;
+ if(a.download.valid() || a.stopping.valid() || a.launching.valid() || !a.info.release.size)return;
  refresh(a);
  if(a.state!=Absent && a.state!=Update)return;
  a.transfer.waiting=false;
@@ -67,11 +98,17 @@ void startDownload(App& a,bool manual){
  a.state=Transfer;
  hits.clear();
 }
-void launchApp(App& a){
- refresh(a);
- if(a.state==Transfer || a.version.empty() || a.running)return;
- try{github::launch(wnd,a.exe);refresh(a);}
- catch(const wchar_t* e){notify(e);}
+void launchApp(App& a,decltype(&github::launch) start=github::launch){
+ if(a.download.valid() || a.stopping.valid() || a.launching.valid())return;
+ try{
+  a.launching=async(launch::async,[exe=a.exe,owner=wnd,start]{
+   auto version=github::installed(exe);
+   if(!version.empty() && !github::running(exe))start(owner,exe);
+   return version;
+  });
+  hits.clear();
+  InvalidateRect(wnd,nullptr,FALSE);
+ }catch(...){notify(tr(L"啟動失敗",L"Launch failed"));}
 }
 constexpr UINT stopCompleted=WM_APP+1;
 void finishStop(App& a){
@@ -86,6 +123,17 @@ void pollLibrary(){
  if(++tick%4==0)rescan();
  for(auto& tool:apps){
   auto& a=*tool;
+  if(a.launching.valid() && a.launching.wait_for(chrono::seconds(0))==future_status::ready){
+   try{
+    a.version=a.launching.get();
+    a.running=!a.version.empty();
+    updateState(a);
+   }catch(const wchar_t* e){notify(e);}
+   catch(...){notify(tr(L"啟動失敗",L"Launch failed"));}
+   hits.clear();
+   InvalidateRect(wnd,nullptr,FALSE);
+   if(a.automatic && a.state==Update)startDownload(a,false);
+  }
   if(a.stopping.valid() && a.stopping.wait_for(chrono::seconds(0))==future_status::ready){
    finishStop(a);
   }
@@ -99,7 +147,12 @@ void pollLibrary(){
   catch(const wchar_t* e){message=e;}
   catch(const wstring& e){message=e;}
   catch(...){message=tr(L"安裝失敗",L"Installation failed");}
-  refresh(a);
+  if(reopen){
+   a.version=a.info.release.version;
+   a.running=false;
+   updateState(a);
+  }
+  else refresh(a);
   if(message.empty())message=tr(L"已安裝 v",L"Installed v")+a.version;
   notify(a.info.name.current()+L" · "+message);
   if(reopen)launchApp(a);
@@ -196,11 +249,12 @@ void drawDetails(Tool tool,float x,float y,float u,float height){
   else if(!release.size)button(left,tr(L"重新檢查",L"Retry"),[tool]{tool->check=true;});
   else if(!installed || a.state==Update){
    auto text=installed?tr(L"更新",L"Update"):tr(L"安裝",L"Install");
-   if(a.stopping.valid())status(left,text);
+   if(a.stopping.valid() || a.launching.valid())status(left,text);
    else button(left,text,[tool]{startDownload(*tool,true);},true);
   }else status(left,tr(L"已是最新",L"Up to date"));
   if(installed){
-   if(a.stopping.valid())status(right,tr(L"結束中…",L"Stopping…"));
+   if(a.launching.valid())status(right,tr(L"啟動中…",L"Launching…"));
+   else if(a.stopping.valid())status(right,tr(L"結束中…",L"Stopping…"));
    else if(a.running)button(right,tr(L"結束執行",L"Stop"),[tool]{
     tool->stopping=async(launch::async,[app=tool.get(),exe=tool->exe,owner=wnd]{
      bool closed=github::stop(exe);
