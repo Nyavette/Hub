@@ -70,14 +70,35 @@ int main(int argc,char** argv){
   filesystem::copy_file(filesystem::absolute(argv[0]),exe,filesystem::copy_options::overwrite_existing);
   auto report=exe.parent_path()/L"permission.txt";
   filesystem::remove(report);
-  github::launch(nullptr,exe);
-  int elevated=-1;
-  for(int i=0;i<100 && elevated<0;i++){
-   Sleep(50);
-   ifstream(report)>>elevated;
+  TOKEN_ELEVATION parent{};
+  TOKEN_ELEVATION_TYPE type{};
+  DWORD bytes=0;
+  auto token=GetCurrentProcessToken();
+  if(!GetTokenInformation(token,TokenElevation,&parent,sizeof(parent),&bytes) ||
+     !GetTokenInformation(token,TokenElevationType,&type,sizeof(type),&bytes)){
+   cerr<<"Could not query parent token: "<<GetLastError()<<endl;
+   return 1;
   }
-  assert(elevated==0);
+  // An elevated account without a linked token (UAC disabled) must fail closed.
+  const bool mustRefuse=parent.TokenIsElevated && type==TokenElevationTypeDefault;
+  bool refused=false;
+  try{github::launch(nullptr,exe);}
+  catch(const wchar_t* error){
+   wcerr<<error<<L" (elevated="<<parent.TokenIsElevated<<L", type="<<type<<L")"<<endl;
+   assert(wstring_view(error)==L"Could not start Folder as a standard user");
+   refused=true;
+  }
+  assert(refused==mustRefuse);
+  if(!refused){
+   int elevated=-1;
+   for(int i=0;i<100 && elevated<0;i++){
+    Sleep(50);
+    ifstream(report)>>elevated;
+   }
+   assert(elevated==0);
+  }
   for(int i=0;i<100 && running(exe);i++)Sleep(50);
+  if(refused)assert(!filesystem::exists(report));
   filesystem::remove_all(fixtureRoot());
  }
  CASE(version_order){
