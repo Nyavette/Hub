@@ -107,8 +107,8 @@ void button(Box b,const wstring& t,Fn fn,bool hot=false,int ink=white){
 void notify(wstring s){note=s;InvalidateRect(wnd,nullptr,FALSE);SetTimer(wnd,2,2400,nullptr);}
 using edition::settingsKey;
 const wchar_t* windowTitle(){
- return edition::development ? tr(L"喵薇特 · 開發版",L"Nyavette Hub · Development")
-                             : tr(L"喵薇特",L"Nyavette Hub");
+ return edition::development ? tr(L"喵薇特 - " HUB_VERSION L" · 開發版",L"Nyavette Hub - " HUB_VERSION L" · Development")
+                             : tr(L"喵薇特 - " HUB_VERSION,L"Nyavette Hub - " HUB_VERSION);
 }
 void applyLanguage(){
  SetWindowTextW(wnd,windowTitle());

@@ -134,9 +134,9 @@ int main(int argc,char** argv){
  CASE(settings){
  static_assert(!edition::development);
  currentLanguage=Language::TraditionalChinese;
- assert(wstring_view(windowTitle())==L"喵薇特");
+ assert(wstring_view(windowTitle())==L"喵薇特 - " HUB_VERSION);
  currentLanguage=Language::English;
- assert(wstring_view(windowTitle())==L"Nyavette Hub");
+ assert(wstring_view(windowTitle())==L"Nyavette Hub - " HUB_VERSION);
  assert(wstring_view(settingsKey)==L"Software\\Nyavette\\Hub");
  assert(!App(L"Nyavette/Folder").installOnly());
  rt->BeginDraw();drawDetails(tool,500,200,400,700);rt->EndDraw();
