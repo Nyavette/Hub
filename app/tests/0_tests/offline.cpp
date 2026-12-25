@@ -22,6 +22,13 @@ using namespace github;
 #define CASE(id) if(name==#id && (matched=true))
 
 int main(int argc,char** argv){
+ if(argc==1 && filesystem::current_path().filename()==L"repo-Folder"){
+  TOKEN_ELEVATION elevation{};
+  DWORD bytes=0;
+  if(!GetTokenInformation(GetCurrentProcessToken(),TokenElevation,&elevation,sizeof(elevation),&bytes))return 1;
+  ofstream("permission.txt")<<elevation.TokenIsElevated;
+  return 0;
+ }
  if(argc!=2)return 99;
  currentLanguage=Language::English;
  winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -56,6 +63,22 @@ int main(int argc,char** argv){
   wofstream(legacy.wstring()+L":HubVersion")<<L"1.0";
   assert(location(L"Nyavette/Capture")==legacy);
   assert(location(L"Other/Capture")==fixtureRoot()/L"Nyavette/Hub/gh-Other/repo-Capture/app.exe");
+ }
+ CASE(folder_standard_launch){
+  auto exe=location(L"Nyavette/Folder");
+  filesystem::create_directories(exe.parent_path());
+  filesystem::copy_file(filesystem::absolute(argv[0]),exe,filesystem::copy_options::overwrite_existing);
+  auto report=exe.parent_path()/L"permission.txt";
+  filesystem::remove(report);
+  github::launch(nullptr,exe);
+  int elevated=-1;
+  for(int i=0;i<100 && elevated<0;i++){
+   Sleep(50);
+   ifstream(report)>>elevated;
+  }
+  assert(elevated==0);
+  for(int i=0;i<100 && running(exe);i++)Sleep(50);
+  filesystem::remove_all(fixtureRoot());
  }
  CASE(version_order){
   assert(newer(L"1.2.3.4.1",L"1.2.3.4"));
