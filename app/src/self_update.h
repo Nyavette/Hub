@@ -5,6 +5,7 @@
 #include <tlhelp32.h>
 #include "repository.h"
 #include "language.h"
+#include "edition.h"
 
 namespace self_update {
 using namespace std;
@@ -103,6 +104,7 @@ struct Update {
  github::Release ready;
  wstring problem;
  void check(){
+  if constexpr(edition::development)return;
   if(pending.valid())return;
   problem.clear();
   try{
@@ -129,6 +131,7 @@ struct Update {
   }catch(...){problem=tr(L"更新失敗",L"Update failed");}
  }
  void finish()noexcept{
+  if constexpr(edition::development)return;
   try{
    collect();
    auto& r=ready;

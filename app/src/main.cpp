@@ -1,6 +1,7 @@
 #include <windows.h>
 #pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include <dwmapi.h>
+#include <shobjidl.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wincodec.h>
@@ -104,8 +105,11 @@ void button(Box b,const wstring& t,Fn fn,bool hot=false,int ink=white){
  label(t,b,14,hot?0x240d18:ink,true,1);
 }
 void notify(wstring s){note=s;InvalidateRect(wnd,nullptr,FALSE);SetTimer(wnd,2,2400,nullptr);}
-constexpr auto settingsKey=L"Software\\Nyavette\\Hub";
-const wchar_t* windowTitle(){return tr(L"喵維特",L"Nyavette Hub");}
+using edition::settingsKey;
+const wchar_t* windowTitle(){
+ return edition::development ? tr(L"喵薇特 · 開發版",L"Nyavette Hub · Development")
+                             : tr(L"喵薇特",L"Nyavette Hub");
+}
 void applyLanguage(){
  SetWindowTextW(wnd,windowTitle());
  SendMessageW(edit,0x1501,FALSE,(LPARAM)tr(L"搜尋工具",L"Search tools"));
@@ -306,10 +310,10 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  return DefWindowProc(h,m,wp,lp);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show){
- if(wstring_view(args).starts_with(self_update::option))return self_update::apply(args);
- constexpr auto windowClass=L"NyavetteHubPreview";
+ if(wstring_view(args).starts_with(self_update::option))return edition::development ? 1 : self_update::apply(args);
+ using edition::windowClass;
  // Serialize startup until the first window is visible.
- HANDLE startup=CreateMutexW(nullptr,FALSE,L"Local\\Nyavette.Hub.Startup");
+ HANDLE startup=CreateMutexW(nullptr,FALSE,edition::startup);
  if(!startup || WaitForSingleObject(startup,INFINITE)==WAIT_FAILED)return 1;
  if(HWND existing=FindWindowW(windowClass,nullptr)){
   ReleaseMutex(startup);
@@ -323,6 +327,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show){
  if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()))||
  FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),(IUnknown**)dw.GetAddressOf()))||
  FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic))))return 1;
+ if constexpr(edition::development)SetCurrentProcessExplicitAppUserModelID(L"Nyavette.Hub.Dev");
  WNDCLASS wc{};wc.hInstance=inst;wc.lpfnWndProc=proc;wc.lpszClassName=windowClass;
  wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hIcon=LoadIcon(inst,MAKEINTRESOURCE(1));RegisterClass(&wc);
  scale=GetDpiForSystem()/96.f;
@@ -338,7 +343,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show){
  (r.left+r.right-w)/2,max(0L,(r.top+r.bottom-height)/2),w,height,nullptr,nullptr,inst,nullptr);
  if(!wnd)return 2;
  BOOL dark=TRUE;DwmSetWindowAttribute(wnd,20,&dark,sizeof dark);
- COLORREF caption=RGB(30,30,36);DwmSetWindowAttribute(wnd,35,&caption,sizeof caption);
+ COLORREF caption=edition::development?RGB(28,65,112):RGB(30,30,36);DwmSetWindowAttribute(wnd,35,&caption,sizeof caption);
  bg=CreateSolidBrush(RGB(16,16,20));
  edit=CreateWindow(L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,0,0,0,0,wnd,nullptr,inst,nullptr);
  updateSearchFont();

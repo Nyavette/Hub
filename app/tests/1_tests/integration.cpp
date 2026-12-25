@@ -132,6 +132,13 @@ int main(int argc,char** argv){
  auto id=L"Test/HubCheck"+to_wstring(GetCurrentProcessId());
  auto tool=make_shared<App>(id);
  CASE(settings){
+ static_assert(!edition::development);
+ currentLanguage=Language::TraditionalChinese;
+ assert(wstring_view(windowTitle())==L"喵薇特");
+ currentLanguage=Language::English;
+ assert(wstring_view(windowTitle())==L"Nyavette Hub");
+ assert(wstring_view(settingsKey)==L"Software\\Nyavette\\Hub");
+ assert(!App(L"Nyavette/Folder").installOnly());
  rt->BeginDraw();drawDetails(tool,500,200,400,700);rt->EndDraw();
  hits.back().click();assert(App(id).automatic);
  hits.back().click();assert(!App(id).automatic);
