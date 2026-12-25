@@ -11,6 +11,7 @@
 #include <set>
 #include <algorithm>
 #include <sstream>
+#include <ctime>
 #include "repository.h"
 #include "language.h"
 #include "edition.h"
@@ -111,13 +112,42 @@ struct Session:Internet {
  }
 };
 static Session& http(){static Session session;return session;}
+static constexpr wchar_t apiHost[]=L"api.github.com";
+static atomic<time_t> apiReset{0};
+static wstring quotaMessage(time_t reset){
+ tm local{};
+ wchar_t when[16]{};
+ if(reset<=time(nullptr) || localtime_s(&local,&reset) || !wcsftime(when,size(when),L"%H:%M:%S",&local))
+  return tr(L"GitHub 查詢已達上限，請稍後再試",L"GitHub rate limit reached. Try again later.");
+ return wstring(tr(L"GitHub 查詢已達上限，",L"GitHub rate limit. Retry after "))+when+tr(L" 後再試",L".");
+}
 static void receive(const wchar_t* host,const wstring& url,unsigned long long limit,Control* c,auto write){
+ const bool api=wstring_view(host)==apiHost;
+ if(api){
+  auto reset=apiReset.load();
+  if(reset>time(nullptr))throw quotaMessage(reset);
+ }
  Internet server(WinHttpConnect(http().h,host,443,0));
  Internet req(WinHttpOpenRequest(server.h,L"GET",url.c_str(),nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE|WINHTTP_FLAG_REFRESH));
  if(!WinHttpSendRequest(req.h,nullptr,0,nullptr,0,0,0)||!WinHttpReceiveResponse(req.h,nullptr))
   throw tr(L"連線失敗，請檢查網路",L"Check your internet connection");
  DWORD code=0,len=sizeof(code);
- if(!WinHttpQueryHeaders(req.h,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&code,&len,nullptr)||code!=200)
+ if(!WinHttpQueryHeaders(req.h,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&code,&len,nullptr))
+  throw tr(L"無法讀取 GitHub 回應",L"Could not read GitHub response");
+ if(api && (code==403 || code==429)){
+  auto header=[&](const wchar_t* name){
+   wchar_t value[32]{};
+   DWORD bytes=sizeof(value);
+   return WinHttpQueryHeaders(req.h,WINHTTP_QUERY_CUSTOM,name,value,&bytes,nullptr)?wstring(value):wstring();
+  };
+  if(header(L"X-RateLimit-Remaining")==L"0"){
+   auto reset=_wtoi64(header(L"X-RateLimit-Reset").c_str());
+   if(reset>time(nullptr) && reset<=time(nullptr)+86400)apiReset=reset;
+   throw quotaMessage(apiReset.load());
+  }
+  if(code==429)throw quotaMessage(0);
+ }
+ if(code!=200)
   throw wstring(tr(L"GitHub 回應錯誤 ",L"GitHub error "))+to_wstring(code);
  unsigned long long total=0;
  char buf[65536];
@@ -226,7 +256,7 @@ RepositoryInfo repositoryInfo(const wstring& id,bool details){
   info.loaded=true;
  }catch(...){ /* Retry missing metadata on the next check. */ }
  try{
-  auto data=get(L"api.github.com",L"/repos/"+id+L"/releases/latest",2097152);
+  auto data=get(apiHost,L"/repos/"+id+L"/releases/latest",2097152);
   readRelease(id,JsonObject::Parse(winrt::to_hstring(data)),info.release);
  }catch(const wchar_t* error){info.problem=error;}
  catch(const wstring& error){
