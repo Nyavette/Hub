@@ -46,6 +46,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S app -B build -A x64 -DBUILD_TESTING=ON "-DHUB_VERSION=$($env:RELEASE_TAG.Substring(1))"
+          cmake --build build --config Release --target Hub --parallel 4
           cmake --build build --config Release --parallel 4
 
       - name: Test Hub

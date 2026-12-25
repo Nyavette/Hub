@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "app" / "tests"
 DAYS = (0, 1, 3, 7)
 EMPTY_GROUPS = {3, 7}
-TARGETS = {0: {"offline": "ChannelTests"},
+TARGETS = {0: {"offline": "ChannelTests", "development": "DevelopmentTests"},
            1: {"integration": "HubIntegration", "direct": "DirectTests", "stop": "StopTests"}}
 EXTRA = {0: {"test_schedule.py", "native.cmake"},
          1: {"native.cmake"}, 3: set(), 7: set()}

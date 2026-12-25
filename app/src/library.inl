@@ -13,6 +13,10 @@ struct App {
  Status state=Absent;
  int progress=-1;
  bool automatic=false,running=false,check=true;
+ // These tools share desktop state across installations until they support isolated launches.
+ bool installOnly()const{
+  return edition::development && (!_wcsicmp(id.c_str(),L"Nyavette/Folder") || !_wcsicmp(id.c_str(),L"Nyavette/Capture"));
+ }
  bool operationPending()const{
   return download.valid() || stopping.valid() || launching.valid();
  }
@@ -50,7 +54,8 @@ void pollUpdates(){
  }
  manualCheck=false;
  wstring message=L"Hub · ";
- if(!hubUpdate.ready.version.empty())message+=tr(L"關閉後更新",L"Updates on exit");
+ if(edition::development)message+=tr(L"開發版不自動更新",L"Development · self-update off");
+ else if(!hubUpdate.ready.version.empty())message+=tr(L"關閉後更新",L"Updates on exit");
  else if(!hubUpdate.problem.empty())message+=hubUpdate.problem;
  else message+=tr(L"已是最新版",L"Up to date");
  message+=tr(L"　工具可更新 ",L"  Tool updates ")+to_wstring(updates);
@@ -141,7 +146,7 @@ void startDownload(App& a,bool manual,decltype(&github::install) install=github:
  hits.clear();
 }
 void launchApp(App& a,decltype(&github::launch) start=github::launch){
- if(a.operationPending())return;
+ if(a.operationPending() || a.installOnly())return;
  try{
   a.launching=async(launch::async,[exe=a.exe,owner=wnd,start]{
    auto version=github::installed(exe);
@@ -307,6 +312,7 @@ void drawDetails(Tool tool,float x,float y,float u,float height){
     ++tool->revision;
     hits.clear();
    },false,rose);
+   else if(a.installOnly())status(right,tr(L"僅測試安裝",L"Install test only"));
    else button(right,tr(L"啟動",L"Launch"),[tool]{launchApp(*tool);});
   }
  }

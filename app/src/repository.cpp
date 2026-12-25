@@ -13,6 +13,7 @@
 #include <sstream>
 #include "repository.h"
 #include "language.h"
+#include "edition.h"
 
 namespace github {
 using namespace std;
@@ -22,7 +23,7 @@ static path root(){
  if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&dir)))return {};
  path base(dir);
  CoTaskMemFree(dir);
- return base/L"Nyavette"/L"Hub";
+ return base/L"Nyavette"/edition::folder;
 }
 static bool validId(wstring_view id){
  constexpr wstring_view owner=L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
