@@ -15,5 +15,6 @@ hub_suite(ChannelTests offline 0
   release_channel
   repository_url
   install_location
+  folder_standard_launch
   version_order
   release_asset)

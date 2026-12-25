@@ -402,16 +402,39 @@ bool install(const path& exe,const Release& r,Control& c,bool closeRunning){
   return reopen;
  }catch(...){DeleteFileW(tmp.c_str());throw;}
 }
+// Folder receives WM_COPYDATA from desktop apps. Never start it above their integrity level.
+static bool launchFolder(const path& exe,wstring& command,const path& dir,STARTUPINFOW& startup,PROCESS_INFORMATION& process){
+ HANDLE token=nullptr;
+ if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return false;
+ TOKEN_ELEVATION elevation{};
+ TOKEN_LINKED_TOKEN linked{};
+ DWORD size=0;
+ bool ok=GetTokenInformation(token,TokenElevation,&elevation,sizeof(elevation),&size);
+ if(ok && elevation.TokenIsElevated)
+  ok=GetTokenInformation(token,TokenLinkedToken,&linked,sizeof(linked),&size);
+ CloseHandle(token);
+ if(!ok)return false;
+ if(!elevation.TokenIsElevated)
+  return CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process);
+ ok=GetTokenInformation(linked.LinkedToken,TokenElevation,&elevation,sizeof(elevation),&size) &&
+    !elevation.TokenIsElevated &&
+    CreateProcessWithTokenW(linked.LinkedToken,0,exe.c_str(),command.data(),0,nullptr,dir.c_str(),&startup,&process);
+ CloseHandle(linked.LinkedToken);
+ return ok;
+}
 void launch(HWND owner,const path& exe){
  auto dir=exe.parent_path();
  wstring command=L"\""+exe.wstring()+L"\"";
  STARTUPINFOW startup{sizeof(startup)};
  PROCESS_INFORMATION process{};
- if(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process)){
+ const bool folder=!exe.empty() && !_wcsicmp(exe.c_str(),location(L"Nyavette/Folder").c_str());
+ if(folder ? launchFolder(exe,command,dir,startup,process)
+           : CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process)){
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
   return;
  }
+ if(folder)throw tr(L"無法以一般權限啟動 Folder",L"Could not start Folder as a standard user");
  if(GetLastError()!=ERROR_ELEVATION_REQUIRED)throw tr(L"啟動失敗",L"Launch failed");
  SHELLEXECUTEINFOW info{sizeof(info)};
  info.hwnd=owner;
