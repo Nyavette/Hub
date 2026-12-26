@@ -79,26 +79,20 @@ int main(int argc,char** argv){
    cerr<<"Could not query parent token: "<<GetLastError()<<endl;
    return 1;
   }
-  // An elevated account without a linked token (UAC disabled) must fail closed.
-  const bool mustRefuse=parent.TokenIsElevated && type==TokenElevationTypeDefault;
-  bool refused=false;
+  // Without a split token (UAC disabled) the desktop is elevated too, so Folder starts at that level.
+  const int expected=parent.TokenIsElevated && type==TokenElevationTypeDefault;
   try{github::launch(nullptr,exe);}
   catch(const wchar_t* error){
    wcerr<<error<<L" (elevated="<<parent.TokenIsElevated<<L", type="<<type<<L")"<<endl;
-   assert(wstring_view(error)==L"Could not start Folder as a standard user");
-   refused=true;
+   return 1;
   }
-  assert(refused==mustRefuse);
-  if(!refused){
-   int elevated=-1;
-   for(int i=0;i<100 && elevated<0;i++){
-    Sleep(50);
-    ifstream(report)>>elevated;
-   }
-   assert(elevated==0);
+  int elevated=-1;
+  for(int i=0;i<100 && elevated<0;i++){
+   Sleep(50);
+   ifstream(report)>>elevated;
   }
+  assert(elevated==expected);
   for(int i=0;i<100 && running(exe);i++)Sleep(50);
-  if(refused)assert(!filesystem::exists(report));
   filesystem::remove_all(fixtureRoot());
  }
  CASE(version_order){

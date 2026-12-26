@@ -433,25 +433,42 @@ bool install(const path& exe,const Release& r,Control& c,bool closeRunning){
   return reopen;
  }catch(...){DeleteFileW(tmp.c_str());throw;}
 }
+// Primary token of the desktop shell, or null when the shell is missing or elevated itself.
+static HANDLE standardShellToken(){
+ DWORD pid=0;
+ GetWindowThreadProcessId(GetShellWindow(),&pid);
+ HANDLE shell=pid?OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid):nullptr;
+ if(!shell)return nullptr;
+ HANDLE token=nullptr,primary=nullptr;
+ TOKEN_ELEVATION elevation{};
+ DWORD size=0;
+ if(OpenProcessToken(shell,TOKEN_QUERY|TOKEN_DUPLICATE,&token)){
+  if(GetTokenInformation(token,TokenElevation,&elevation,sizeof(elevation),&size) && !elevation.TokenIsElevated &&
+     !DuplicateTokenEx(token,TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY|TOKEN_ADJUST_DEFAULT|TOKEN_ADJUST_SESSIONID,
+                       nullptr,SecurityImpersonation,TokenPrimary,&primary))primary=nullptr;
+  CloseHandle(token);
+ }
+ CloseHandle(shell);
+ return primary;
+}
 // Folder receives WM_COPYDATA from desktop apps. Never start it above their integrity level.
 static bool launchFolder(const path& exe,wstring& command,const path& dir,STARTUPINFOW& startup,PROCESS_INFORMATION& process){
- HANDLE token=nullptr;
- if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return false;
  TOKEN_ELEVATION elevation{};
- TOKEN_LINKED_TOKEN linked{};
+ TOKEN_ELEVATION_TYPE type{};
  DWORD size=0;
- bool ok=GetTokenInformation(token,TokenElevation,&elevation,sizeof(elevation),&size);
- if(ok && elevation.TokenIsElevated)
-  ok=GetTokenInformation(token,TokenLinkedToken,&linked,sizeof(linked),&size);
- CloseHandle(token);
- if(!ok)return false;
- if(!elevation.TokenIsElevated)
-  return CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process);
- ok=GetTokenInformation(linked.LinkedToken,TokenElevation,&elevation,sizeof(elevation),&size) &&
-    !elevation.TokenIsElevated &&
-    CreateProcessWithTokenW(linked.LinkedToken,0,exe.c_str(),command.data(),0,nullptr,dir.c_str(),&startup,&process);
- CloseHandle(linked.LinkedToken);
- return ok;
+ auto token=GetCurrentProcessToken();
+ if(!GetTokenInformation(token,TokenElevation,&elevation,sizeof(elevation),&size) ||
+    !GetTokenInformation(token,TokenElevationType,&type,sizeof(type),&size))return false;
+ if(elevation.TokenIsElevated){
+  if(HANDLE shell=standardShellToken()){
+   bool ok=CreateProcessWithTokenW(shell,0,exe.c_str(),command.data(),0,nullptr,dir.c_str(),&startup,&process);
+   CloseHandle(shell);
+   return ok;
+  }
+  // Without UAC or as the built-in Administrator, desktop apps are elevated too, so no lower level exists.
+  if(type!=TokenElevationTypeDefault)return false;
+ }
+ return CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process);
 }
 void launch(HWND owner,const path& exe){
  auto dir=exe.parent_path();
